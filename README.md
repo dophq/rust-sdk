@@ -188,6 +188,10 @@ fn migrate(secrets: &Client) -> std::io::Result<std::process::ExitStatus> {
 }
 ```
 
+`Command::envs` passes on every name, including the reserved and code-loading
+ones that `load_env` skips. If people you wouldn't let run code here can write
+secrets, pass only the keys the child needs.
+
 ### Blocking client
 
 `dopbase::blocking::Client` has the same methods without `async`. It runs its
