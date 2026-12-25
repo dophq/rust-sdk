@@ -2,7 +2,7 @@
 
 All notable changes to the Dopbase Rust SDK are documented in this file.
 
-## 0.1.0 - 2026-12-25
+## 0.1.0 - 2026-12-26
 
 First release, as the crate [`dopbase-sdk`](https://crates.io/crates/dopbase-sdk).
 It loads an environment's secrets from a [Dopbase](https://dopbase.com) server
