@@ -39,7 +39,9 @@ jobs:
       fail-fast: false
       matrix:
         # The TLS backend and the folder checks differ per system.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-latest is Apple silicon, which GitHub often has no free machine
+        # for: the job is cancelled after 15 minutes and blocks a release.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         features: ['', '--no-default-features --features native-tls']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
