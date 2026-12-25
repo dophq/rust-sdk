@@ -17,7 +17,7 @@ use crate::{
   environ::{InjectOptions, Plan},
   error::{Error, ErrorKind, code},
 };
-use refresh::{Task, refused_values};
+use refresh::{Flight, Task, refused_values};
 use serde::de::DeserializeOwned;
 use state::Inner;
 use std::{collections::BTreeSet, fmt, sync::Arc};
@@ -108,12 +108,15 @@ impl Client {
 
   /// Checks with the server now, whatever the refresh mode.
   ///
+  /// Before the first [`load`](Self::load) it does what `load` does, so in an
+  /// outage it can return the stored copy, with `stale` set.
+  ///
   /// # Errors
   ///
   /// Fails when the check fails, when the token was refused earlier, and while
   /// the server's current values don't pass validation.
   pub async fn refresh(&self) -> Result<Snapshot, Error> {
-    let flight = {
+    let (flight, first) = {
       let mut state = self.inner.write();
       if state.closed {
         return Err(closed());
@@ -121,19 +124,40 @@ impl Client {
       if let Some(stopped) = &state.stopped {
         return Err(stopped.clone());
       }
-      let task = if state.held.is_none() {
-        Task::Load
-      } else {
-        Task::Check
-      };
-      self.inner.fly(&mut state, task)?
+      let first = state.held.is_none();
+      let task = if first { Task::Load } else { Task::Check };
+      (self.inner.fly(&mut state, task)?, first)
     };
     flight.wait().await?;
+    if first
+      && let Some(check) = self.check_unasked_copy()?
+      && let Err(error) = check.wait().await
+    {
+      if !error.is_availability() {
+        return Err(error);
+      }
+      // As when `load` falls back to the copy in an outage.
+      self.inner.emit_error(&error);
+    }
     // A 304 to a refused revision: the server answered, but these aren't its values.
     if let Some(rejected) = &self.inner.read().rejected {
       return Err(rejected.clone());
     }
     self.snapshot().ok_or_else(not_loaded)
+  }
+
+  /// Starts a check when the first load took a stored copy younger than `ttl`,
+  /// which it does without asking the server.
+  fn check_unasked_copy(&self) -> Result<Option<Flight>, Error> {
+    let mut state = self.inner.write();
+    let unasked = !state.stale
+      && state
+        .held
+        .as_ref()
+        .is_some_and(|held| held.source == Source::Store);
+    unasked
+      .then(|| self.inner.fly(&mut state, Task::Check))
+      .transpose()
   }
 
   /// The value of `key`, or `None` when it isn't set or nothing is loaded.

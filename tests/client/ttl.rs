@@ -1,7 +1,7 @@
 //! `Refresh::Ttl` compares wall-clock times, so these wait for real.
 
 use crate::support::{
-  fake::{Answer, Fake},
+  fake::{Answer, Fake, refusal},
   store::{SharedStore, Written},
   token,
 };
@@ -9,7 +9,7 @@ use aes_gcm::{
   Aes256Gcm, KeyInit, Nonce,
   aead::{Aead, Payload},
 };
-use dopbase::{Refresh, Source, Store, TransportErrorKind};
+use dopbase::{ErrorKind, Refresh, Source, Store, TransportErrorKind};
 use serde_json::{Value, json};
 use std::{
   sync::{Arc, Mutex},
@@ -90,6 +90,39 @@ async fn a_cold_start_within_the_ttl_needs_no_request() {
 
   client(Duration::ZERO).load().await.unwrap();
   assert_eq!(fake.hits(), 2, "an expired copy has to be checked");
+}
+
+#[tokio::test]
+async fn a_first_refresh_asks_the_server_even_within_the_ttl() {
+  let fake = Fake::new([("A", "1")]);
+  let store = SharedStore::default();
+  let builder = fake.builder().refresh(Refresh::Ttl).fallback(store);
+  builder.clone().build().unwrap().load().await.unwrap();
+  fake.set([("A", "2")]);
+  let cold = builder.build().unwrap();
+  let snapshot = cold.refresh().await.unwrap();
+  assert_eq!(
+    (snapshot.revision.as_str(), snapshot.source),
+    ("r2", Source::Live)
+  );
+  assert_eq!(cold.get("A").as_deref(), Some("2"));
+}
+
+#[tokio::test]
+async fn a_first_refresh_in_an_outage_returns_the_copy_as_stale() {
+  let fake = Fake::new([("A", "1")]);
+  let store = SharedStore::default();
+  let builder = fake.builder().refresh(Refresh::Ttl).fallback(store);
+  builder.clone().build().unwrap().load().await.unwrap();
+  fake.answer(DOWN);
+  for ttl in [Duration::from_secs(60), Duration::ZERO] {
+    let cold = builder.clone().ttl(ttl).build().unwrap();
+    let snapshot = cold.refresh().await.unwrap();
+    assert_eq!((snapshot.source, snapshot.stale), (Source::Store, true));
+  }
+  fake.answer(refusal(401, "TOKEN_INVALID"));
+  let refused = builder.build().unwrap().refresh().await;
+  assert_eq!(refused.unwrap_err().kind(), ErrorKind::Auth);
 }
 
 /// A copy of `A=1` from before the clock went back: its time is in 2100.

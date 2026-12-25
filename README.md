@@ -311,7 +311,8 @@ usually a 304. A failed check keeps the old values, goes to `on_error`, and
 off up to 30 minutes.
 
 `refresh` checks right away, whatever the mode. It returns an error if the check
-fails, and also while the server's current values fail validation.
+fails, and also while the server's current values fail validation. Before the
+first `load` it can fall back to the stored copy in an outage, as `load` does.
 
 ## Error handling and offline fallback
 
@@ -446,6 +447,8 @@ The full reference is on [docs.rs](https://docs.rs/dopbase-sdk).
 - There's no `waitUntil` or `maxStale`. In `Ttl`, `load` always waits for the
   check once `ttl` has passed, which is what the Node SDK does on a platform
   without `waitUntil`.
+- `refresh` before the first `load` always asks the server. In the Node SDK it
+  can return a stored copy younger than `ttl`.
 - `load_env` takes the place of `--import @dopbase/sdk/register`.
 - There's no option to keep the environment in sync with later changes. Rust
   can't do that safely while other threads run. Use `on_change` instead.
