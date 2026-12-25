@@ -4,8 +4,10 @@ use std::{
   error::Error as StdError,
   fs, io,
   path::{Path, PathBuf},
-  sync::{Mutex, PoisonError},
+  sync::{Arc, Mutex, PoisonError},
+  thread,
 };
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 /// Why a [`Store`] couldn't read or write. The SDK logs it and carries on
 /// without the copy.
@@ -72,13 +74,40 @@ impl Store for MemoryStore {
 #[derive(Clone, Debug)]
 pub struct FileStore {
   dir: PathBuf,
+  /// Held by the thread that reads or writes, so a folder that hangs costs one
+  /// thread and not one per call. A Tokio mutex, because the next call waits for
+  /// it in async code.
+  turn: Arc<AsyncMutex<()>>,
 }
 
 impl FileStore {
   /// A store in `dir`. The folder is created on the first write, readable by
   /// its owner only.
   pub fn new(dir: impl Into<PathBuf>) -> Self {
-    Self { dir: dir.into() }
+    Self {
+      dir: dir.into(),
+      turn: Arc::default(),
+    }
+  }
+
+  /// Runs `work` on a thread of its own. A runtime waits for its blocking
+  /// threads when it's dropped, so on one of those a folder that hangs, such as
+  /// a lost network mount, would keep the program from ending.
+  async fn on_a_thread<T: Send + 'static>(
+    &self,
+    work: impl FnOnce(&Self) -> io::Result<T> + Send + 'static,
+  ) -> Result<T, StoreError> {
+    let turn = Arc::clone(&self.turn).lock_owned().await;
+    let store = self.clone();
+    let (sender, receiver) = oneshot::channel();
+    thread::Builder::new()
+      .name("dopbase-store".to_owned())
+      .spawn(move || {
+        // Fails when the caller stopped waiting.
+        let _ = sender.send(work(&store));
+        drop(turn);
+      })?;
+    Ok(receiver.await??)
   }
 
   fn path(
@@ -132,8 +161,8 @@ impl Store for FileStore {
     &'a self,
     key: &'a str,
   ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
-    let (store, key) = (self.clone(), key.to_owned());
-    Box::pin(async move { Ok(tokio::task::spawn_blocking(move || store.read(&key)).await??) })
+    let key = key.to_owned();
+    Box::pin(self.on_a_thread(move |store| store.read(&key)))
   }
 
   fn set<'a>(
@@ -141,10 +170,8 @@ impl Store for FileStore {
     key: &'a str,
     value: Vec<u8>,
   ) -> BoxFuture<'a, Result<(), StoreError>> {
-    let (store, key) = (self.clone(), key.to_owned());
-    Box::pin(
-      async move { Ok(tokio::task::spawn_blocking(move || store.write(&key, &value)).await??) },
-    )
+    let key = key.to_owned();
+    Box::pin(self.on_a_thread(move |store| store.write(&key, &value)))
   }
 }
 

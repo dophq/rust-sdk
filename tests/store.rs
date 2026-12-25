@@ -71,6 +71,26 @@ async fn a_folder_anyone_can_write_to_is_refused() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn calls_wait_their_turn_behind_one_that_hangs() {
+  use std::time::Duration;
+  let dir = tempdir().unwrap();
+  let store = FileStore::new(dir.path());
+  store.set("cd", b"one".to_vec()).await.unwrap();
+  // Reading a pipe waits until somebody writes to it.
+  let pipe = dir.path().join("ab.bin");
+  let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+  assert!(made.unwrap().success());
+  let soon = Duration::from_millis(100);
+  assert!(tokio::time::timeout(soon, store.get("ab")).await.is_err());
+  let waiting = tokio::time::timeout(soon, store.get("cd")).await;
+  assert!(waiting.is_err(), "it needed a second thread");
+  std::fs::write(&pipe, b"done").unwrap();
+  let answer = tokio::time::timeout(Duration::from_secs(5), store.get("cd")).await;
+  assert_eq!(answer.unwrap().unwrap(), Some(b"one".to_vec()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_link_to_a_folder_is_refused() {
   let dir = tempdir().unwrap();
   let link = dir.path().join("link");

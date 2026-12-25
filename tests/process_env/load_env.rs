@@ -58,3 +58,32 @@ fn in_async_code_it_returns_an_error() {
   assert_eq!(result.unwrap_err().code(), "BLOCKING_IN_ASYNC");
   assert_eq!(fake.hits(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_cache_folder_that_hangs_delays_it_by_the_timeout() {
+  use std::{fs, process::Command, sync::mpsc, thread, time::Duration};
+  let mut env = Env::with(&[]);
+  env.restore(&["SDK_A"]);
+  let dir = tempfile::tempdir().unwrap();
+  let builder = Fake::new([("SDK_A", "1")])
+    .builder()
+    .fallback(dopbase::FileStore::new(dir.path()))
+    .timeout(Duration::from_millis(200));
+  let options = InjectOptions::new();
+  // SAFETY: the test holds its turn with the environment.
+  unsafe { dopbase::load_env_with(builder.clone(), &options) }.unwrap();
+  // Reading a pipe waits until somebody writes to it, and nobody does.
+  let copy = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+  fs::remove_file(copy.path()).unwrap();
+  let made = Command::new("mkfifo").arg(copy.path()).status();
+  assert!(made.unwrap().success());
+
+  let (sender, receiver) = mpsc::channel();
+  thread::spawn(move || {
+    // SAFETY: as above. The test waits for this thread.
+    let loaded = unsafe { dopbase::load_env_with(builder, &options) };
+    let _ = sender.send(loaded.is_ok());
+  });
+  assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(true));
+}

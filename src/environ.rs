@@ -304,7 +304,8 @@ impl<'a> Plan<'a> {
 /// The same as [`std::env::set_var`]: on Unix, no other thread may read or
 /// write the environment meanwhile. `#[tokio::main]` starts its threads before
 /// your code runs, so this doesn't belong inside it. The threads this function
-/// starts to load the secrets have ended before it writes anything.
+/// starts have ended before it writes anything, except the one that reads and
+/// writes the stored copy, which never uses the environment.
 #[expect(unsafe_code, reason = "it changes the environment")]
 pub unsafe fn load_env() -> Result<(), Error> {
   // SAFETY: the caller makes the same promise.
@@ -333,11 +334,10 @@ pub unsafe fn load_env_with(
     .build()
     .map_err(crate::blocking::runtime_failed)?;
   let loaded = runtime.block_on(client.load());
-  // Waits for its threads: a DNS lookup or a file read on one of them may use
-  // the environment.
+  // Waits for its threads: a DNS lookup on one of them may use the environment.
   drop(runtime);
   loaded?;
-  // SAFETY: the caller promises that no other thread uses the environment, and
-  // the runtime's own threads have ended.
+  // SAFETY: the caller promises that no other thread uses the environment. The
+  // runtime's own threads have ended, and `FileStore`'s only touches files.
   unsafe { client.inject(options) }
 }
