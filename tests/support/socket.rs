@@ -52,6 +52,16 @@ fn read_head(stream: &mut TcpStream) -> String {
   {
     head.push(byte[0]);
   }
+  if head.starts_with(&[22]) {
+    // Windows resets a connection that is closed with bytes left unread, and the
+    // client then loses the answer. Take the whole handshake message.
+    let mut header = [0; 4];
+    stream.read_exact(&mut header).unwrap();
+    let length = u16::from_be_bytes([header[2], header[3]]);
+    stream
+      .read_exact(&mut vec![0; usize::from(length)])
+      .unwrap();
+  }
   String::from_utf8_lossy(&head).into_owned()
 }
 
