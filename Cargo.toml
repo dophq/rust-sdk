@@ -1,0 +1,62 @@
+[package]
+name = "dopbase-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Load secrets and environment variables at runtime from Dopbase, the open-source, self-hosted secrets manager. A dotenv alternative for Rust."
+license = "Apache-2.0"
+authors = ["Dopbase <dev@dopbase.com>"]
+homepage = "https://dopbase.com"
+repository = "https://github.com/dophq/rust-sdk"
+documentation = "https://docs.rs/dopbase-sdk"
+readme = "README.md"
+keywords = ["secrets", "dotenv", "env", "config", "dopbase"]
+categories = ["config", "api-bindings", "web-programming"]
+autotests = false
+include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE"]
+
+[lib]
+name = "dopbase"
+
+# The other files under tests/ are modules of these two.
+[[test]]
+name = "main"
+
+[[test]]
+name = "process_env"
+
+[features]
+default = ["rustls"]
+# TLS through rustls, checked against the system's trusted certificates.
+rustls = ["reqwest/rustls"]
+# TLS through the operating system: SChannel, Secure Transport or OpenSSL.
+native-tls = ["dep:native-tls", "reqwest/native-tls"]
+
+[dependencies]
+aes-gcm = "0.11"
+getrandom = { version = "0.4", features = ["std"] }
+hkdf = "0.13"
+httpdate = "1"
+hyper = { version = "1", default-features = false }
+native-tls = { version = "0.2", optional = true }
+reqwest = { version = "0.13.5", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1.40", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+base64 = "0.23"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1.40", features = ["full", "test-util"] }
+tokio-rustls = "0.26"
+
+[lints.rust]
+unsafe_code = "deny"
