@@ -6,6 +6,7 @@ mod cache;
 mod client;
 mod config;
 mod http;
+mod log;
 mod store;
 mod support;
 mod testing;

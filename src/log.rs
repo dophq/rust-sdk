@@ -1,4 +1,5 @@
 use crate::environ::read_env;
+use std::io::{self, Write};
 
 /// Writes the SDK's messages as `tracing` events with the target `dopbase`.
 #[derive(Clone, Copy)]
@@ -23,7 +24,7 @@ impl Log {
   ) {
     tracing::debug!(target: "dopbase", "{message}");
     if self.to_stderr {
-      eprintln!("[dopbase] {message}");
+      print(message);
     }
   }
 
@@ -35,7 +36,13 @@ impl Log {
   ) {
     tracing::warn!(target: "dopbase", "{message}");
     if self.to_stderr || !tracing::dispatcher::has_been_set() {
-      eprintln!("[dopbase] {message}");
+      print(message);
     }
   }
+}
+
+/// `eprintln!` panics when nobody reads stderr any more, which would end the
+/// background task.
+fn print(message: &str) {
+  let _ = writeln!(io::stderr(), "[dopbase] {message}");
 }
