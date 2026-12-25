@@ -12,7 +12,11 @@ use crate::{
   store::StoreError,
 };
 use std::{
+  future::poll_fn,
+  panic::{AssertUnwindSafe, catch_unwind},
+  pin::pin,
   sync::{Arc, Weak},
+  task::Poll,
   time::{Duration, SystemTime},
 };
 use tokio::{
@@ -57,7 +61,7 @@ impl Flight {
     Err(Error::new(
       ErrorKind::Network,
       code::ABORTED,
-      "The task loading the secrets ended early: a validator, store or transport panicked, or its Tokio runtime shut down.",
+      "The task loading the secrets ended early: a validator or the transport panicked, or its Tokio runtime shut down.",
     ))
   }
 }
@@ -418,7 +422,7 @@ impl Inner {
   }
 
   /// Waits for the store as long as for the server, so a store that hangs
-  /// can't hold up a healthy server's values.
+  /// can't hold up a healthy server's values. Neither can one that panics.
   async fn ask_store<T>(
     &self,
     answer: impl Future<Output = Result<T, StoreError>>,
@@ -426,7 +430,7 @@ impl Inner {
     tokio::select! {
       biased;
       () = until_closed(self.closed.subscribe()) => Err("the client was closed".into()),
-      answer = timeout(self.config.timeout, answer) => {
+      answer = timeout(self.config.timeout, caught(answer)) => {
         answer.map_err(|_| "the store didn't answer in time")?
       }
     }
@@ -434,7 +438,10 @@ impl Inner {
 
   async fn read_store(&self) -> Option<StoredState> {
     let store = self.store.as_ref()?;
-    let blob = match self.ask_store(store.get(&self.keys.id)).await {
+    let blob = match self
+      .ask_store(async { store.get(&self.keys.id).await })
+      .await
+    {
       Ok(blob) => blob?,
       Err(error) => {
         self
@@ -477,7 +484,10 @@ impl Inner {
       self.log.debug("couldn't encrypt the stored copy");
       return;
     };
-    match self.ask_store(store.set(&self.keys.id, blob)).await {
+    match self
+      .ask_store(async { store.set(&self.keys.id, blob).await })
+      .await
+    {
       Ok(()) => {
         let mut state = self.write();
         state.persisted_at = state.persisted_at.max(Some(fetched_at));
@@ -537,6 +547,16 @@ async fn poll(
       inner.emit_error(&error);
     }
   }
+}
+
+/// Turns a panic in a user's store into an error.
+async fn caught<T>(answer: impl Future<Output = Result<T, StoreError>>) -> Result<T, StoreError> {
+  let mut answer = pin!(answer);
+  poll_fn(|context| {
+    catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(context)))
+      .unwrap_or_else(|_| Poll::Ready(Err("the store panicked".into())))
+  })
+  .await
 }
 
 /// Returns when the client is closed, or when it's gone.

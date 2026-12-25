@@ -185,6 +185,35 @@ async fn a_store_that_fails_does_not_stop_the_program() {
   assert_eq!(client.get("A").as_deref(), Some("1"));
 }
 
+#[tokio::test]
+async fn a_store_that_panics_stops_neither_loads_nor_listeners() {
+  struct Panics;
+  impl Store for Panics {
+    fn get<'a>(
+      &'a self,
+      _key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
+      panic!("a bug before the future")
+    }
+
+    fn set<'a>(
+      &'a self,
+      _key: &'a str,
+      _value: Vec<u8>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+      Box::pin(async { panic!("a bug inside the future") })
+    }
+  }
+  let fake = Fake::new([("A", "1")]);
+  let client = fake.builder().fallback(Panics).build().unwrap();
+  client.load().await.unwrap();
+  let (sender, receiver) = std::sync::mpsc::channel();
+  client.on_change(move |values, _| sender.send(values.get("A").map(str::to_owned)).unwrap());
+  fake.set([("A", "2")]);
+  client.refresh().await.unwrap();
+  assert_eq!(receiver.try_recv().unwrap().as_deref(), Some("2"));
+}
+
 /// Never answers a read, or never a write.
 struct Hanging {
   read: bool,
